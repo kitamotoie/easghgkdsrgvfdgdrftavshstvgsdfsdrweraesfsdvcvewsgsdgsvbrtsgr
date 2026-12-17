@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -60,7 +61,7 @@
 <header>
     <div>
         <a href="https://kitamotoie.github.io/easghgkdsrgvfdgdrftavshstvgsdfsdrweraesfsdvcvewsgsdgsvbrtsgr/%E3%81%B2_cross_check.html" target="_blank" rel="noreferrer">ひチェック</a>
-        <a href="https://kitamotoie.github.io/easghgkdsrgvfdgdrftavshstvgsdfsdrweraesfsdvcvewsgsdgsvbrtsgr/%E3%81%be_cross_check.html" target="_blank" rel="noreferrer">まチェック</a>
+        <a href="https://kitamotoie.github.io/easghgkdsrgvfdgdrftavshstvgsdfsdrweraesfsdvcvewsgsdgsvbrtsgr/%E3%81%BE_cross_check.html" target="_blank" rel="noreferrer">まチェック</a>
         <a href="https://piyoch.com/news/" target="_blank" rel="noreferrer">ぴよ</a>
         <a href="https://gokigen-life.tokyo/calendar/" target="_blank" rel="noreferrer">ごき</a>
     </div>
@@ -312,6 +313,18 @@ async function loadAndMergeAll() {
             textBase.split(/\r?\n/).forEach(line => {
                 if (!line.trim()) return;
                 const c = parseCsvLine(line);
+
+                // #から始まる行は、そのまま表示
+                if (c[0] && c[0].trim().startsWith("#")) {
+                    const commentRow = document.createElement('div');
+                    commentRow.className = 'row';
+                    commentRow.style.minWidth = '4600px';
+                    commentRow.style.fontWeight = 'bold';
+                    commentRow.style.color = '#0077cc';
+                    commentRow.textContent = line;
+                    outputDiv.appendChild(commentRow);
+                    return;
+                }
                 
                 const zIndex = c.findIndex(item => item && item.trim() === "ZZZZ");
                 if (zIndex !== -1) {
