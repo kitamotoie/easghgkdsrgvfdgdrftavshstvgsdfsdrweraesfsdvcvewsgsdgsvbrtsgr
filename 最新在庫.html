@@ -472,14 +472,14 @@ async function loadAndMergeAll() {
                     nariFundsHtml +
                     `<div class="col-ratio">${finalRatio}</div>` +
                     `<div class="col-history links">` +
-                        `<a href='nk.html?code=${id}' target='_blank' rel="noreferrer">nk歴</a>` +
-                        `<a href='sbi.html?code=${id}' target='_blank' rel="noreferrer">SB歴</a>` +    
-                        `<a href='rakuten.html?code=${id}' target='_blank' rel="noreferrer">楽歴</a>` +
-                        `<a href='m-sbi.html?code=${id}' target='_blank' rel="noreferrer">M-SB歴</a>` +
-                        `<a href='https://gokigen-life.tokyo/${id}yutai/' target='_blank' rel="noreferrer">嫌</a>` +
-                        `<a href='history.html?code=${id}' target='_blank' rel="noreferrer">nk存</a>` +
-                        `<a href='history-raku.html?code=${id}' target='_blank' rel="noreferrer">楽存</a>` +
-                        `<a href='kcom.html?code=${id}' target='_blank' rel="noreferrer">Eｽ存</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('日興')}' target='_blank' rel="noreferrer">日興</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('SBI')}' target='_blank' rel="noreferrer">SBI</a>` +    
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('楽天')}' target='_blank' rel="noreferrer">楽天</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('Eスマ')}' target='_blank' rel="noreferrer">Eスマ</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('まい日興')}' target='_blank' rel="noreferrer">まい日興</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('まいSBI')}' target='_blank' rel="noreferrer">まいSBI</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('まい楽天')}' target='_blank' rel="noreferrer">まい楽天</a>` +
+                        `<a href='nk.html?code=${id}&sheet=${encodeURIComponent('まいEスマ')}' target='_blank' rel="noreferrer">まいEスマ</a>` +
                     `</div>` +
                     extraHtml;
                 outputDiv.appendChild(row);
