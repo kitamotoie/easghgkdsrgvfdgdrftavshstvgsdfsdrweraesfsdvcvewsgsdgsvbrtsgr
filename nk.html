@@ -2,18 +2,34 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>nk歴</title>
+    <title>履歴ビューア</title>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <style>
         body { font-family: ui-monospace, monospace; font-size: 14px; padding: 12px; }
         table { border-collapse: collapse; margin-top: 10px; }
         th, td { border: 1px solid #ccc; padding: 4px 8px; white-space: nowrap; }
         th { background: #f0f0f0; }
-        .bar { margin: 8px 0; }
+        .bar { margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .sheet-btn {
+            display: inline-block;
+            padding: 4px 10px;
+            border: 1px solid #888;
+            border-radius: 4px;
+            text-decoration: none;
+            color: #222;
+            background: #f7f7f7;
+        }
+        .sheet-btn.active {
+            background: #222;
+            color: #fff;
+            border-color: #222;
+            font-weight: bold;
+        }
     </style>
 </head>
 <body>
     <h3 id="title">読み込み中...</h3>
+    <div class="bar" id="sheet-nav"></div>
     <div class="bar">
         <input type="file" id="xlsx-file" accept=".xlsx,.xls">
         <span id="status"></span>
@@ -25,6 +41,27 @@
     const STORE_NAME = 'files';
     const KEY = 'historyXlsx';
     const REMOTE_XLSX_URL = './%E2%98%85%E9%81%8E%E5%8E%BB%E5%85%A8%E5%B1%A5%E6%AD%B4.xlsx';
+
+    const SHEETS = [
+        '日興',
+        'SBI',
+        '楽天',
+        'Eスマ',
+        'まい日興',
+        'まいSBI',
+        'まい楽天',
+        'まいEスマ'
+    ];
+
+    let cachedBuffer = null;
+
+    function getCodeColIndex(sheetName) {
+        const name = String(sheetName || '');
+        if (name.includes('日興')) return 5; // F列
+        if (name.includes('SBI') || name.includes('楽天')) return 2; // C列
+        if (name.includes('Eスマ')) return 4; // E列
+        return 5;
+    }
 
     function openDb() {
         return new Promise((resolve, reject) => {
@@ -78,7 +115,6 @@
         return `${year}/${pad2(month)}/${pad2(day)}`;
     }
 
-    // 日付文字列・Date・Excelシリアル値を YYYY/MM/DD に変換（日付でなければ元の文字列を返す）
     function parseDateToParts(val) {
         if (val === null || val === undefined || val === '') return null;
         if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -87,13 +123,11 @@
         const s = String(val).trim();
         if (!s || s === '---' || s === '-') return null;
 
-        // YYYY-MM-DD / YYYY/MM/DD / YYYY年M月D日（時刻付きも対応）
         let m = s.match(/^(\d{4})\s*[年\/\-]\s*(\d{1,2})\s*[月\/\-]\s*(\d{1,2})/);
         if (m) {
             return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
         }
 
-        // M/D/YY や M/D/YYYY（SheetJS の米国式書式対策）
         m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
         if (m) {
             let y = Number(m[3]);
@@ -106,10 +140,8 @@
 
     function formatCell(val, colIndex) {
         const parts = parseDateToParts(val);
-        if (parts) {
-            return formatYmd(parts.y, parts.m, parts.d);
-        }
-        // 受渡日(0)・約定日(1)でシリアル値が残っている場合の保険
+        if (parts) return formatYmd(parts.y, parts.m, parts.d);
+
         if ((colIndex === 0 || colIndex === 1) && typeof val === 'number' && val > 20000) {
             const d = XLSX.SSF.parse_date_code(val);
             if (d) return formatYmd(d.y, d.m, d.d);
@@ -123,13 +155,10 @@
         return new Date(parts.y, parts.m - 1, parts.d).getTime();
     }
 
-    // 1列目（受渡日）でソート
     function compareCol0(a, b) {
         const da = dateToTimestamp(a && a[0]);
         const db = dateToTimestamp(b && b[0]);
-        if (da !== null && db !== null) {
-            return da - db; // 古い順（昇順）。新しい順は db - da
-        }
+        if (da !== null && db !== null) return da - db;
         if (da !== null) return -1;
         if (db !== null) return 1;
         const va = String((a && a[0]) ?? '').trim();
@@ -137,41 +166,84 @@
         return va.localeCompare(vb, 'ja', { numeric: true });
     }
 
-    async function renderBuffer(buf, targetCode) {
+    function renderNav(activeSheet, code) {
+        const nav = document.getElementById('sheet-nav');
+        nav.innerHTML = SHEETS.map(name => {
+            const params = new URLSearchParams();
+            params.set('sheet', name);
+            if (code) params.set('code', code);
+            const activeClass = name === activeSheet ? 'sheet-btn active' : 'sheet-btn';
+            return `<a class="${activeClass}" href="?${params.toString()}" data-sheet="${escapeHtml(name)}">${escapeHtml(name)}</a>`;
+        }).join('');
+
+        nav.querySelectorAll('a.sheet-btn').forEach(a => {
+            a.addEventListener('click', (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                const nextSheet = a.dataset.sheet;
+                const url = new URL(location.href);
+                url.searchParams.set('sheet', nextSheet);
+                history.replaceState(null, '', url.toString());
+                renderNav(nextSheet, code);
+                updateTitle(nextSheet, code);
+                if (cachedBuffer) {
+                    renderBuffer(cachedBuffer, code, nextSheet);
+                }
+            });
+        });
+    }
+
+    function updateTitle(sheetName, code) {
+        const colIdx = getCodeColIndex(sheetName);
+        const colLetter = XLSX.utils.encode_col(colIdx);
+        document.getElementById('title').textContent =
+            `${sheetName}（コード: ${code || '全件'} / 列: ${colLetter}）`;
+    }
+
+    function renderBuffer(buf, targetCode, sheetName) {
+        const resultEl = document.getElementById('result');
         const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-        const sheet = wb.Sheets['日興'];
-        if (!sheet) throw new Error('シート「日興」が見つかりません');
+        const sheet = wb.Sheets[sheetName];
+        if (!sheet) {
+            resultEl.textContent = `シート「${sheetName}」が見つかりません。`;
+            return;
+        }
 
         const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
         if (!rows.length) {
-            document.getElementById('result').textContent = 'データが空です。';
+            resultEl.textContent = 'データが空です。';
             return;
         }
 
         const header = rows[0];
-        const colF = 5; // F列（銘柄コード）
+        const codeCol = getCodeColIndex(sheetName);
         const filtered = targetCode
-            ? rows.slice(1).filter(r => String(r[colF] ?? '').trim() === targetCode)
+            ? rows.slice(1).filter(r => String(r[codeCol] ?? '').trim() === targetCode)
             : rows.slice(1);
 
         filtered.sort(compareCol0);
 
         if (!filtered.length) {
-            document.getElementById('result').textContent = '該当データがありません。';
+            resultEl.textContent = '該当データがありません。';
             return;
         }
 
+        const colCount = header.length;
         let html = '<table><thead><tr>' + header.map(h => `<th>${escapeHtml(h)}</th>`).join('') + '</tr></thead><tbody>';
         filtered.forEach(r => {
-            html += '<tr>' + header.map((_, i) => `<td>${escapeHtml(formatCell(r[i], i))}</td>`).join('') + '</tr>';
+            html += '<tr>' + Array.from({ length: colCount }, (_, i) => `<td>${escapeHtml(formatCell(r[i], i))}</td>`).join('') + '</tr>';
         });
         html += '</tbody></table>';
-        document.getElementById('result').innerHTML = html;
+        resultEl.innerHTML = html;
     }
 
     async function init() {
-        const code = (new URLSearchParams(location.search).get('code') || '').trim();
-        document.getElementById('title').textContent = `nk歴（コード: ${code || '全件'}）`;
+        const params = new URLSearchParams(location.search);
+        const code = (params.get('code') || '').trim();
+        const sheetName = (params.get('sheet') || SHEETS[0]).trim();
+
+        renderNav(sheetName, code);
+        updateTitle(sheetName, code);
 
         const input = document.getElementById('xlsx-file');
         const statusEl = document.getElementById('status');
@@ -182,8 +254,11 @@
             if (!file) return;
             try {
                 await saveFile(file);
+                const buf = await file.arrayBuffer();
+                cachedBuffer = buf;
                 statusEl.textContent = `保存済: ${file.name}`;
-                await renderBuffer(await file.arrayBuffer(), code);
+                const currentSheet = (new URLSearchParams(location.search).get('sheet') || sheetName).trim();
+                renderBuffer(buf, code, currentSheet);
             } catch (err) {
                 resultEl.textContent = 'エラー: ' + err.message;
             }
@@ -191,8 +266,9 @@
 
         try {
             const remoteBuf = await loadRemoteBuffer();
+            cachedBuffer = remoteBuf;
             statusEl.textContent = '自動読込済: ★過去全履歴.xlsx';
-            await renderBuffer(remoteBuf, code);
+            renderBuffer(remoteBuf, code, sheetName);
             return;
         } catch (remoteErr) {
             console.warn('自動取得に失敗したため保存済データへフォールバック:', remoteErr);
@@ -205,8 +281,10 @@
                 resultEl.textContent = 'Excelが未保存です。';
                 return;
             }
+            const buf = await saved.arrayBuffer();
+            cachedBuffer = buf;
             statusEl.textContent = `読込済: ${saved.name || '保存ファイル'}`;
-            await renderBuffer(await saved.arrayBuffer(), code);
+            renderBuffer(buf, code, sheetName);
         } catch (err) {
             resultEl.textContent = 'エラー: ' + err.message;
         }
