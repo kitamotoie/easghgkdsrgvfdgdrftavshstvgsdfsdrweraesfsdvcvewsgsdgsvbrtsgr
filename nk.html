@@ -1,113 +1,68 @@
 ﻿<!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>NK履歴</title>
+    <title>過去全履歴（日興）</title>
+    <!-- SheetJS (xlsx) の読み込み -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <style>
-        pre {
-            font-family: "MS Gothic", "Osaka-Mono", monospace;
-            line-height: 1.5;
-            white-space: pre;
-            background-color: #f4f4f4;
-            padding: 15px;
-            border: 1px solid #ccc;
-            overflow-x: auto; /* 横長データへの対応 */
-        }
-        #update-time {
-            font-size: 0.8em;
-            color: #666;
-            margin-left: 10px;
-        }
+        body { font-family: ui-monospace, monospace; font-size: 14px; padding: 12px; }
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { border: 1px solid #ccc; padding: 4px 8px; white-space: nowrap; }
+        th { background: #f0f0f0; }
     </style>
 </head>
 <body>
+    <h3 id="title">読み込み中...</h3>
+    <div id="result"></div>
 
-<h2>
-    <span id="title"></span>
-    <span id="update-time"></span>
-</h2>
-<pre id="result">読み込み中...</pre>
+    <script>
+    async function loadExcel() {
+        const params = new URLSearchParams(window.location.search);
+        const targetCode = (params.get('code') || '').trim();
+        document.getElementById('title').textContent = `日興 履歴（コード: ${targetCode || '全件'}）`;
 
-<script>
-const params = new URLSearchParams(location.search);
-const code = params.get("code");
-document.getElementById("title").textContent = "銘柄コード: " + (code ? code : "未指定");
+        try {
+            const ts = new Date().getTime();
+            const res = await fetch(encodeURIComponent('★過去全履歴.xlsx') + '?' + ts, { cache: 'no-store' });
+            if (!res.ok) throw new Error('★過去全履歴.xlsx が読み込めませんでした');
 
-// NK.CSV を読み込む（キャッシュ回避のためタイムスタンプ付与）
-fetch("NK.CSV?t=" + new Date().getTime())
-    .then(r => {
-        if (!r.ok) throw new Error("NK.CSVが見つかりません");
-        const lastModified = r.headers.get("Last-Modified");
-        if (lastModified) {
-            const d = new Date(lastModified);
-            document.getElementById("update-time").textContent = 
-                `(更新: ${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")})`;
-        }
-        return r.arrayBuffer(); 
-    })
-    .then(buf => {
-        // Shift-JISでデコード
-        const text = new TextDecoder("shift-jis").decode(buf);
-        
-        // CSVのパース（カンマ区切り。ただしダブルクォーテーション内のカンマは無視せず、簡易的に処理）
-        const lines = text.split(/\r?\n/).filter(line => line.trim() !== "");
-        if (lines.length === 0) return;
+            const arrayBuffer = await res.arrayBuffer();
+            const workbook = XLSX.read(arrayBuffer, { type: 'array' });
 
-        // ヘッダー行
-        const header = lines[0].split(",").map(h => h.replace(/"/g, ""));
-        
-        // データ行の処理
-        const dataRows = lines.slice(1)
-            .map(l => {
-                // ダブルクォーテーションで囲まれた数値のカンマを除去しつつ分割
-                // 例: "1,184" -> 1184
-                return l.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(item => item.replace(/"/g, ""));
-            })
-            .filter(c => {
-                // フィルタ条件: 銘柄コード(6列目: インデックス5)が一致すること
-                // もし「入金」などの行（コードがない行）も含めたい場合は条件を調整してください
-                return c[5] === code;
-            }); 
+            const sheetName = '日興';
+            const sheet = workbook.Sheets[sheetName];
+            if (!sheet) throw new Error(`シート「${sheetName}」が見つかりません`);
 
-        const targetRows = [header, ...dataRows];
+            // シート全体を2次元配列（行×列）に変換
+            const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
+            if (rows.length === 0) return;
 
-        if (dataRows.length === 0) {
-            document.getElementById("result").textContent = header.join(" | ") + "\n(該当データなし)";
-            return;
-        }
+            const header = rows[0];
+            // F列は0始まりでインデックス 5
+            const colIndexF = 5;
 
-        // 文字の表示幅を計算 (全角2, 半角1)
-        const getDisplayWidth = (str) => {
-            let width = 0;
-            for (let i = 0; i < str.length; i++) {
-                const c = str.charCodeAt(i);
-                if ((c >= 0x0 && c < 0x81) || (c >= 0xff61 && c <= 0xff9f)) {
-                    width += 1;
-                } else {
-                    width += 2;
-                }
+            const filtered = targetCode
+                ? rows.slice(1).filter(r => String(r[colIndexF] || '').trim() === targetCode)
+                : rows.slice(1);
+
+            if (filtered.length === 0) {
+                document.getElementById('result').textContent = '該当データがありません。';
+                return;
             }
-            return width;
-        };
 
-        // 各列の最大幅を算出
-        const colWidths = header.map((_, i) => Math.max(...targetRows.map(row => getDisplayWidth(row[i] || ""))));
+            let html = '<table><thead><tr>' + header.map(h => `<th>${h ?? ''}</th>`).join('') + '</tr></thead><tbody>';
+            filtered.forEach(r => {
+                html += '<tr>' + header.map((_, i) => `<td>${r[i] ?? ''}</td>`).join('') + '</tr>';
+            });
+            html += '</tbody></table>';
+            document.getElementById('result').innerHTML = html;
 
-        // 表形式に整形
-        const formatted = targetRows.map(row => {
-            return row.map((val, i) => {
-                const s = val || "";
-                const padSize = colWidths[i] - getDisplayWidth(s);
-                return s + " ".repeat(padSize);
-            }).join(" | ");
-        }).join("\n");
-
-        document.getElementById("result").textContent = formatted;
-    })
-    .catch(e => {
-        document.getElementById("result").textContent = "エラー: " + e.message;
-    });
-</script>
-
+        } catch (err) {
+            document.getElementById('result').textContent = 'エラー: ' + err.message;
+        }
+    }
+    loadExcel();
+    </script>
 </body>
 </html>
