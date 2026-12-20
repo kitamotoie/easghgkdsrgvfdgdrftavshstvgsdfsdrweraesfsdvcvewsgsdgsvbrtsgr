@@ -70,39 +70,90 @@
             .replace(/'/g, '&#39;');
     }
 
-    // 1列目（受け渡し）の比較用：日付ならタイムスタンプ、それ以外は自然順
-    function compareCol0(a, b) {
-        const va = (a && a[0] !== undefined && a[0] !== null) ? String(a[0]).trim() : '';
-        const vb = (b && b[0] !== undefined && b[0] !== null) ? String(b[0]).trim() : '';
-        if (va === vb) return 0;
-        if (va === '') return 1;
-        if (vb === '') return -1;
-        const da = Date.parse(va.replace(/\//g, '-'));
-        const db = Date.parse(vb.replace(/\//g, '-'));
-        if (!isNaN(da) && !isNaN(db)) {
-            return da - db; // 昇順（古い順）。新しい順は db - da
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function formatYmd(year, month, day) {
+        return `${year}/${pad2(month)}/${pad2(day)}`;
+    }
+
+    // 日付文字列・Date・Excelシリアル値を YYYY/MM/DD に変換（日付でなければ元の文字列を返す）
+    function parseDateToParts(val) {
+        if (val === null || val === undefined || val === '') return null;
+        if (val instanceof Date && !Number.isNaN(val.getTime())) {
+            return { y: val.getFullYear(), m: val.getMonth() + 1, d: val.getDate() };
         }
+        const s = String(val).trim();
+        if (!s || s === '---' || s === '-') return null;
+
+        // YYYY-MM-DD / YYYY/MM/DD / YYYY年M月D日（時刻付きも対応）
+        let m = s.match(/^(\d{4})\s*[年\/\-]\s*(\d{1,2})\s*[月\/\-]\s*(\d{1,2})/);
+        if (m) {
+            return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
+        }
+
+        // M/D/YY や M/D/YYYY（SheetJS の米国式書式対策）
+        m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+        if (m) {
+            let y = Number(m[3]);
+            if (y < 100) y += y >= 70 ? 1900 : 2000;
+            return { y, m: Number(m[1]), d: Number(m[2]) };
+        }
+
+        return null;
+    }
+
+    function formatCell(val, colIndex) {
+        const parts = parseDateToParts(val);
+        if (parts) {
+            return formatYmd(parts.y, parts.m, parts.d);
+        }
+        // 受渡日(0)・約定日(1)でシリアル値が残っている場合の保険
+        if ((colIndex === 0 || colIndex === 1) && typeof val === 'number' && val > 20000) {
+            const d = XLSX.SSF.parse_date_code(val);
+            if (d) return formatYmd(d.y, d.m, d.d);
+        }
+        return String(val ?? '');
+    }
+
+    function dateToTimestamp(val) {
+        const parts = parseDateToParts(val);
+        if (!parts) return null;
+        return new Date(parts.y, parts.m - 1, parts.d).getTime();
+    }
+
+    // 1列目（受渡日）でソート
+    function compareCol0(a, b) {
+        const da = dateToTimestamp(a && a[0]);
+        const db = dateToTimestamp(b && b[0]);
+        if (da !== null && db !== null) {
+            return da - db; // 古い順（昇順）。新しい順は db - da
+        }
+        if (da !== null) return -1;
+        if (db !== null) return 1;
+        const va = String((a && a[0]) ?? '').trim();
+        const vb = String((b && b[0]) ?? '').trim();
         return va.localeCompare(vb, 'ja', { numeric: true });
     }
 
     async function renderBuffer(buf, targetCode) {
-        const wb = XLSX.read(buf, { type: 'array' });
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
         const sheet = wb.Sheets['日興'];
         if (!sheet) throw new Error('シート「日興」が見つかりません');
 
-        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
         if (!rows.length) {
             document.getElementById('result').textContent = 'データが空です。';
             return;
         }
 
         const header = rows[0];
-        const colF = 5; // F列
+        const colF = 5; // F列（銘柄コード）
         const filtered = targetCode
-            ? rows.slice(1).filter(r => String(r[colF] || '').trim() === targetCode)
+            ? rows.slice(1).filter(r => String(r[colF] ?? '').trim() === targetCode)
             : rows.slice(1);
 
-        // 1列目（インデックス0）で受け渡し順にソート
         filtered.sort(compareCol0);
 
         if (!filtered.length) {
@@ -112,7 +163,7 @@
 
         let html = '<table><thead><tr>' + header.map(h => `<th>${escapeHtml(h)}</th>`).join('') + '</tr></thead><tbody>';
         filtered.forEach(r => {
-            html += '<tr>' + header.map((_, i) => `<td>${escapeHtml(r[i])}</td>`).join('') + '</tr>';
+            html += '<tr>' + header.map((_, i) => `<td>${escapeHtml(formatCell(r[i], i))}</td>`).join('') + '</tr>';
         });
         html += '</tbody></table>';
         document.getElementById('result').innerHTML = html;
