@@ -24,6 +24,7 @@
     const DB_NAME = 'stockHistoryDb';
     const STORE_NAME = 'files';
     const KEY = 'historyXlsx';
+    const REMOTE_XLSX_URL = './%E2%98%85%E9%81%8E%E5%8E%BB%E5%85%A8%E5%B1%A5%E6%AD%B4.xlsx';
 
     function openDb() {
         return new Promise((resolve, reject) => {
@@ -54,14 +55,32 @@
         });
     }
 
+    async function loadRemoteBuffer() {
+        const res = await fetch(`${REMOTE_XLSX_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.arrayBuffer();
+    }
+
+    function escapeHtml(val) {
+        return String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     // 1列目（受け渡し）の比較用：日付ならタイムスタンプ、それ以外は自然順
     function compareCol0(a, b) {
-        const va = String(a[0] ?? '').trim();
-        const vb = String(b[0] ?? '').trim();
-        const da = Date.parse(va);
-        const db = Date.parse(vb);
+        const va = (a && a[0] !== undefined && a[0] !== null) ? String(a[0]).trim() : '';
+        const vb = (b && b[0] !== undefined && b[0] !== null) ? String(b[0]).trim() : '';
+        if (va === vb) return 0;
+        if (va === '') return 1;
+        if (vb === '') return -1;
+        const da = Date.parse(va.replace(/\//g, '-'));
+        const db = Date.parse(vb.replace(/\//g, '-'));
         if (!isNaN(da) && !isNaN(db)) {
-            return da - db; // 古い順（昇順）。新しい順にしたい場合は db - da
+            return da - db; // 昇順（古い順）。新しい順は db - da
         }
         return va.localeCompare(vb, 'ja', { numeric: true });
     }
@@ -83,7 +102,7 @@
             ? rows.slice(1).filter(r => String(r[colF] || '').trim() === targetCode)
             : rows.slice(1);
 
-        // ★ 1列目（インデックス0）で受け渡し順にソート
+        // 1列目（インデックス0）で受け渡し順にソート
         filtered.sort(compareCol0);
 
         if (!filtered.length) {
@@ -91,9 +110,9 @@
             return;
         }
 
-        let html = '<table><thead><tr>' + header.map(h => `<th>${h ?? ''}</th>`).join('') + '</tr></thead><tbody>';
+        let html = '<table><thead><tr>' + header.map(h => `<th>${escapeHtml(h)}</th>`).join('') + '</tr></thead><tbody>';
         filtered.forEach(r => {
-            html += '<tr>' + header.map((_, i) => `<td>${r[i] ?? ''}</td>`).join('') + '</tr>';
+            html += '<tr>' + header.map((_, i) => `<td>${escapeHtml(r[i])}</td>`).join('') + '</tr>';
         });
         html += '</tbody></table>';
         document.getElementById('result').innerHTML = html;
@@ -104,29 +123,41 @@
         document.getElementById('title').textContent = `nk歴（コード: ${code || '全件'}）`;
 
         const input = document.getElementById('xlsx-file');
+        const statusEl = document.getElementById('status');
+        const resultEl = document.getElementById('result');
+
         input.addEventListener('change', async (e) => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
             try {
                 await saveFile(file);
-                document.getElementById('status').textContent = `保存済: ${file.name}`;
+                statusEl.textContent = `保存済: ${file.name}`;
                 await renderBuffer(await file.arrayBuffer(), code);
             } catch (err) {
-                document.getElementById('result').textContent = 'エラー: ' + err.message;
+                resultEl.textContent = 'エラー: ' + err.message;
             }
         });
 
         try {
+            const remoteBuf = await loadRemoteBuffer();
+            statusEl.textContent = '自動読込済: ★過去全履歴.xlsx';
+            await renderBuffer(remoteBuf, code);
+            return;
+        } catch (remoteErr) {
+            console.warn('自動取得に失敗したため保存済データへフォールバック:', remoteErr);
+        }
+
+        try {
             const saved = await loadFile();
             if (!saved) {
-                document.getElementById('status').textContent = 'Excelを選択してください';
-                document.getElementById('result').textContent = 'Excelが未保存です。';
+                statusEl.textContent = '自動取得不可・Excelを選択してください';
+                resultEl.textContent = 'Excelが未保存です。';
                 return;
             }
-            document.getElementById('status').textContent = `読込済: ${saved.name || '保存ファイル'}`;
+            statusEl.textContent = `読込済: ${saved.name || '保存ファイル'}`;
             await renderBuffer(await saved.arrayBuffer(), code);
         } catch (err) {
-            document.getElementById('result').textContent = 'エラー: ' + err.message;
+            resultEl.textContent = 'エラー: ' + err.message;
         }
     }
     init();
