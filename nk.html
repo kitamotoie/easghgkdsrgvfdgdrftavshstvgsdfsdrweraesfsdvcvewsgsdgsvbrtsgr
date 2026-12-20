@@ -2,67 +2,134 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>過去全履歴（日興）</title>
-    <!-- SheetJS (xlsx) の読み込み -->
+    <title>nk歴</title>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <style>
         body { font-family: ui-monospace, monospace; font-size: 14px; padding: 12px; }
-        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        table { border-collapse: collapse; margin-top: 10px; }
         th, td { border: 1px solid #ccc; padding: 4px 8px; white-space: nowrap; }
         th { background: #f0f0f0; }
+        .bar { margin: 8px 0; }
     </style>
 </head>
 <body>
     <h3 id="title">読み込み中...</h3>
+    <div class="bar">
+        <input type="file" id="xlsx-file" accept=".xlsx,.xls">
+        <span id="status"></span>
+    </div>
     <div id="result"></div>
 
     <script>
-    async function loadExcel() {
-        const params = new URLSearchParams(window.location.search);
-        const targetCode = (params.get('code') || '').trim();
-        document.getElementById('title').textContent = `日興 履歴（コード: ${targetCode || '全件'}）`;
+    const DB_NAME = 'stockHistoryDb';
+    const STORE_NAME = 'files';
+    const KEY = 'historyXlsx';
+
+    function openDb() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function saveFile(file) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(file, KEY);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function loadFile() {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).get(KEY);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    // 1列目（受け渡し）の比較用：日付ならタイムスタンプ、それ以外は自然順
+    function compareCol0(a, b) {
+        const va = String(a[0] ?? '').trim();
+        const vb = String(b[0] ?? '').trim();
+        const da = Date.parse(va);
+        const db = Date.parse(vb);
+        if (!isNaN(da) && !isNaN(db)) {
+            return da - db; // 古い順（昇順）。新しい順にしたい場合は db - da
+        }
+        return va.localeCompare(vb, 'ja', { numeric: true });
+    }
+
+    async function renderBuffer(buf, targetCode) {
+        const wb = XLSX.read(buf, { type: 'array' });
+        const sheet = wb.Sheets['日興'];
+        if (!sheet) throw new Error('シート「日興」が見つかりません');
+
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
+        if (!rows.length) {
+            document.getElementById('result').textContent = 'データが空です。';
+            return;
+        }
+
+        const header = rows[0];
+        const colF = 5; // F列
+        const filtered = targetCode
+            ? rows.slice(1).filter(r => String(r[colF] || '').trim() === targetCode)
+            : rows.slice(1);
+
+        // ★ 1列目（インデックス0）で受け渡し順にソート
+        filtered.sort(compareCol0);
+
+        if (!filtered.length) {
+            document.getElementById('result').textContent = '該当データがありません。';
+            return;
+        }
+
+        let html = '<table><thead><tr>' + header.map(h => `<th>${h ?? ''}</th>`).join('') + '</tr></thead><tbody>';
+        filtered.forEach(r => {
+            html += '<tr>' + header.map((_, i) => `<td>${r[i] ?? ''}</td>`).join('') + '</tr>';
+        });
+        html += '</tbody></table>';
+        document.getElementById('result').innerHTML = html;
+    }
+
+    async function init() {
+        const code = (new URLSearchParams(location.search).get('code') || '').trim();
+        document.getElementById('title').textContent = `nk歴（コード: ${code || '全件'}）`;
+
+        const input = document.getElementById('xlsx-file');
+        input.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                await saveFile(file);
+                document.getElementById('status').textContent = `保存済: ${file.name}`;
+                await renderBuffer(await file.arrayBuffer(), code);
+            } catch (err) {
+                document.getElementById('result').textContent = 'エラー: ' + err.message;
+            }
+        });
 
         try {
-            const ts = new Date().getTime();
-            const res = await fetch(encodeURIComponent('★過去全履歴.xlsx') + '?' + ts, { cache: 'no-store' });
-            if (!res.ok) throw new Error('★過去全履歴.xlsx が読み込めませんでした');
-
-            const arrayBuffer = await res.arrayBuffer();
-            const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-
-            const sheetName = '日興';
-            const sheet = workbook.Sheets[sheetName];
-            if (!sheet) throw new Error(`シート「${sheetName}」が見つかりません`);
-
-            // シート全体を2次元配列（行×列）に変換
-            const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
-            if (rows.length === 0) return;
-
-            const header = rows[0];
-            // F列は0始まりでインデックス 5
-            const colIndexF = 5;
-
-            const filtered = targetCode
-                ? rows.slice(1).filter(r => String(r[colIndexF] || '').trim() === targetCode)
-                : rows.slice(1);
-
-            if (filtered.length === 0) {
-                document.getElementById('result').textContent = '該当データがありません。';
+            const saved = await loadFile();
+            if (!saved) {
+                document.getElementById('status').textContent = 'Excelを選択してください';
+                document.getElementById('result').textContent = 'Excelが未保存です。';
                 return;
             }
-
-            let html = '<table><thead><tr>' + header.map(h => `<th>${h ?? ''}</th>`).join('') + '</tr></thead><tbody>';
-            filtered.forEach(r => {
-                html += '<tr>' + header.map((_, i) => `<td>${r[i] ?? ''}</td>`).join('') + '</tr>';
-            });
-            html += '</tbody></table>';
-            document.getElementById('result').innerHTML = html;
-
+            document.getElementById('status').textContent = `読込済: ${saved.name || '保存ファイル'}`;
+            await renderBuffer(await saved.arrayBuffer(), code);
         } catch (err) {
             document.getElementById('result').textContent = 'エラー: ' + err.message;
         }
     }
-    loadExcel();
+    init();
     </script>
 </body>
 </html>
