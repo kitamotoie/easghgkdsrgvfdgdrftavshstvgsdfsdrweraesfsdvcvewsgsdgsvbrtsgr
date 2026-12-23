@@ -315,6 +315,7 @@ async function loadAndMergeAll() {
 
             textBase.split(/\r?\n/).forEach(line => {
                 if (!line.trim()) return;
+                if (line.includes("---")) return;
                 const c = parseCsvLine(line);
 
                 // #から始まる行は、そのまま表示
