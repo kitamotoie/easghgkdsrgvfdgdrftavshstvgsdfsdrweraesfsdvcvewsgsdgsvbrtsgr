@@ -309,12 +309,20 @@ async function loadAndMergeAll() {
         if (textBase) {
             const outputDiv = document.getElementById('output');
             outputDiv.innerHTML = '';
+
+            let cumNari = 0;
+            let cumTatene = 0;
+
             textBase.split(/\r?\n/).forEach(line => {
                 if (!line.trim()) return;
                 const c = parseCsvLine(line);
 
                 // #から始まる行は、そのまま表示
                 if (c[0] && c[0].trim().startsWith("#")) {
+                    if (line.trim().startsWith("###") || c[0].trim().startsWith("###")) {
+                        cumNari = 0;
+                        cumTatene = 0;
+                    }
                     const commentRow = document.createElement('div');
                     commentRow.className = 'row';
                     commentRow.style.minWidth = '4700px';
@@ -437,21 +445,14 @@ async function loadAndMergeAll() {
                     nariFundsHtml = `<div class="col-nari"><span>-- 円</span></div>`;
                 }
 
-                let extraHtml = "";
-                if (!isNaN(totalAmount) && totalAmount > 0 && !isNaN(daysNum)) {
-                    const diffNari = requiredCash > 0 ? Math.floor(requiredCash - totalAmount) : 0;
-                    
-                    const taxRate = 0.79685;
-                    const i130  = Math.floor(totalAmount * 0.0130  * (daysNum / 365) * taxRate);
-                    const i105  = Math.floor(totalAmount * 0.0105  * (daysNum / 365) * taxRate);
-                    const i090  = Math.floor(totalAmount * 0.0090  * (daysNum / 365) * taxRate);
-                    const i085  = Math.floor(totalAmount * 0.0085  * (daysNum / 365) * taxRate);
-                    const i075  = Math.floor(totalAmount * 0.0075  * (daysNum / 365) * taxRate);
-
-                    extraHtml = `<div class="col-extra">(成行差)${diffNari.toLocaleString()}円 (1.3%)${i130}円 (1.05%)${i105}円 (0.9%)${i090}円 (0.85%)${i085}円 (0.75%)${i075}円</div>`;
-                } else {
-                    extraHtml = `<div class="col-extra">(成行差)--円 (1.3%)--円 (1.05%)--円 (0.9%)--円 (0.85%)--円 (0.75%)--円</div>`;
+                if (!isNaN(requiredCash) && requiredCash > 0) {
+                    cumNari += Math.floor(requiredCash);
                 }
+                if (!isNaN(totalAmount) && totalAmount > 0) {
+                    cumTatene += Math.floor(totalAmount);
+                }
+
+                const extraHtml = `<div class="col-extra">成行累積:${cumNari.toLocaleString()}円 建値累積:${cumTatene.toLocaleString()}円</div>`;
 
                 // ★ 表示には元の希望数（kibouSuuRaw。0なら0）を使用する
                 const row = document.createElement('div');
@@ -494,4 +495,4 @@ loadAndMergeAll();
 </script>
 </body>
 </html>
-```[cite: 2]
+```[cite: 1]
