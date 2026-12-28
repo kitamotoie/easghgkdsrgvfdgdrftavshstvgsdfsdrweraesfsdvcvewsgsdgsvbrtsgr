@@ -25,6 +25,17 @@
             border-color: #222;
             font-weight: bold;
         }
+        .filter-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background: #fafafa;
+            cursor: pointer;
+            user-select: none;
+        }
     </style>
 </head>
 <body>
@@ -32,6 +43,10 @@
     <div class="bar" id="sheet-nav"></div>
     <div class="bar">
         <input type="file" id="xlsx-file" accept=".xlsx,.xls">
+        <label class="filter-label">
+            <input type="checkbox" id="filter-code">
+            コード絞り込み
+        </label>
         <span id="status"></span>
     </div>
     <div id="result"></div>
@@ -54,6 +69,8 @@
     ];
 
     let cachedBuffer = null;
+    let currentCode = '';
+    let currentSheet = SHEETS[0];
 
     function getCodeColIndex(sheetName) {
         const name = String(sheetName || '');
@@ -61,6 +78,15 @@
         if (name.includes('SBI') || name.includes('楽天')) return 2; // C列
         if (name.includes('Eスマ')) return 4; // E列
         return 5;
+    }
+
+    function isCodeFilterEnabled() {
+        const cb = document.getElementById('filter-code');
+        return Boolean(cb && cb.checked && currentCode);
+    }
+
+    function getEffectiveCode() {
+        return isCodeFilterEnabled() ? currentCode : '';
     }
 
     function openDb() {
@@ -180,24 +206,25 @@
             a.addEventListener('click', (e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
-                const nextSheet = a.dataset.sheet;
+                currentSheet = a.dataset.sheet;
                 const url = new URL(location.href);
-                url.searchParams.set('sheet', nextSheet);
+                url.searchParams.set('sheet', currentSheet);
                 history.replaceState(null, '', url.toString());
-                renderNav(nextSheet, code);
-                updateTitle(nextSheet, code);
+                renderNav(currentSheet, currentCode);
+                updateTitle(currentSheet, getEffectiveCode());
                 if (cachedBuffer) {
-                    renderBuffer(cachedBuffer, code, nextSheet);
+                    renderBuffer(cachedBuffer, getEffectiveCode(), currentSheet);
                 }
             });
         });
     }
 
-    function updateTitle(sheetName, code) {
+    function updateTitle(sheetName, effectiveCode) {
         const colIdx = getCodeColIndex(sheetName);
         const colLetter = XLSX.utils.encode_col(colIdx);
+        const codeLabel = effectiveCode || (currentCode ? `全件（${currentCode} 解除中）` : '全件');
         document.getElementById('title').textContent =
-            `${sheetName}（コード: ${code || '全件'} / 列: ${colLetter}）`;
+            `${sheetName}（コード: ${codeLabel} / 列: ${colLetter}）`;
     }
 
     function renderBuffer(buf, targetCode, sheetName) {
@@ -239,11 +266,22 @@
 
     async function init() {
         const params = new URLSearchParams(location.search);
-        const code = (params.get('code') || '').trim();
-        const sheetName = (params.get('sheet') || SHEETS[0]).trim();
+        currentCode = (params.get('code') || '').trim();
+        currentSheet = (params.get('sheet') || SHEETS[0]).trim();
 
-        renderNav(sheetName, code);
-        updateTitle(sheetName, code);
+        const filterCb = document.getElementById('filter-code');
+        filterCb.checked = Boolean(currentCode);
+        filterCb.disabled = !currentCode;
+
+        renderNav(currentSheet, currentCode);
+        updateTitle(currentSheet, getEffectiveCode());
+
+        filterCb.addEventListener('change', () => {
+            updateTitle(currentSheet, getEffectiveCode());
+            if (cachedBuffer) {
+                renderBuffer(cachedBuffer, getEffectiveCode(), currentSheet);
+            }
+        });
 
         const input = document.getElementById('xlsx-file');
         const statusEl = document.getElementById('status');
@@ -257,8 +295,9 @@
                 const buf = await file.arrayBuffer();
                 cachedBuffer = buf;
                 statusEl.textContent = `保存済: ${file.name}`;
-                const currentSheet = (new URLSearchParams(location.search).get('sheet') || sheetName).trim();
-                renderBuffer(buf, code, currentSheet);
+                currentSheet = (new URLSearchParams(location.search).get('sheet') || currentSheet).trim();
+                updateTitle(currentSheet, getEffectiveCode());
+                renderBuffer(buf, getEffectiveCode(), currentSheet);
             } catch (err) {
                 resultEl.textContent = 'エラー: ' + err.message;
             }
@@ -268,7 +307,7 @@
             const remoteBuf = await loadRemoteBuffer();
             cachedBuffer = remoteBuf;
             statusEl.textContent = '自動読込済: ★過去全履歴.xlsx';
-            renderBuffer(remoteBuf, code, sheetName);
+            renderBuffer(remoteBuf, getEffectiveCode(), currentSheet);
             return;
         } catch (remoteErr) {
             console.warn('自動取得に失敗したため保存済データへフォールバック:', remoteErr);
@@ -284,7 +323,7 @@
             const buf = await saved.arrayBuffer();
             cachedBuffer = buf;
             statusEl.textContent = `読込済: ${saved.name || '保存ファイル'}`;
-            renderBuffer(buf, code, sheetName);
+            renderBuffer(buf, getEffectiveCode(), currentSheet);
         } catch (err) {
             resultEl.textContent = 'エラー: ' + err.message;
         }
