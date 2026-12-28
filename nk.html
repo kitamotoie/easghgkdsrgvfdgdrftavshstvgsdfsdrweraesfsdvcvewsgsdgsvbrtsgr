@@ -25,35 +25,32 @@
             border-color: #222;
             font-weight: bold;
         }
-        .filter-box {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 3px 8px;
-            border: 1px solid #ccc;
+        .toggle-btn {
+            margin-left: 8px;
+            padding: 2px 10px;
+            border: 1px solid #555;
             border-radius: 4px;
-            background: #fafafa;
-        }
-        .filter-box input[type="text"] {
-            width: 84px;
-            padding: 2px 6px;
+            background: #fff;
+            color: #222;
+            cursor: pointer;
             font-family: inherit;
-            font-size: 13px;
+            font-size: 12px;
+            vertical-align: middle;
+        }
+        .toggle-btn.active {
+            background: #222;
+            color: #fff;
         }
     </style>
 </head>
 <body>
-    <h3 id="title">読み込み中...</h3>
+    <div class="bar">
+        <h3 id="title" style="margin:0;">読み込み中...</h3>
+        <button type="button" class="toggle-btn" id="all-btn" style="display:none;">全件表示</button>
+    </div>
     <div class="bar" id="sheet-nav"></div>
     <div class="bar">
         <input type="file" id="xlsx-file" accept=".xlsx,.xls">
-        <div class="filter-box">
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-                <input type="checkbox" id="filter-code">
-                コード絞込
-            </label>
-            <input type="text" id="code-input" placeholder="例: 7203">
-        </div>
         <span id="status"></span>
     </div>
     <div id="result"></div>
@@ -76,7 +73,8 @@
     ];
 
     let cachedBuffer = null;
-    let currentCode = '';
+    let urlCode = '';
+    let showAll = false;
     let currentSheet = SHEETS[0];
 
     function getCodeColIndex(sheetName) {
@@ -87,11 +85,8 @@
         return 5;
     }
 
-    function getActiveFilterCode() {
-        const cb = document.getElementById('filter-code');
-        const input = document.getElementById('code-input');
-        const code = (input ? input.value : currentCode).trim();
-        return (cb && cb.checked) ? code : '';
+    function getEffectiveCode() {
+        return showAll ? '' : urlCode;
     }
 
     function openDb() {
@@ -220,11 +215,21 @@
         });
     }
 
-    function updateTitle(sheetName, activeCode) {
+    function updateHeader(sheetName, effectiveCode) {
         const colIdx = getCodeColIndex(sheetName);
         const colLetter = XLSX.utils.encode_col(colIdx);
+        const label = effectiveCode || (urlCode ? `全件（${urlCode} 解除中）` : '全件');
         document.getElementById('title').textContent =
-            `${sheetName}（コード: ${activeCode || '全件'} / 列: ${colLetter}）`;
+            `${sheetName}（コード: ${label} / 列: ${colLetter}）`;
+
+        const btn = document.getElementById('all-btn');
+        if (!urlCode) {
+            btn.style.display = 'none';
+            return;
+        }
+        btn.style.display = 'inline-block';
+        btn.textContent = showAll ? `${urlCode} に戻す` : '全件表示';
+        btn.classList.toggle('active', showAll);
     }
 
     function renderBuffer(buf, targetCode, sheetName) {
@@ -265,39 +270,21 @@
     }
 
     function renderAll() {
-        const activeCode = getActiveFilterCode();
-        renderNav(currentSheet, currentCode);
-        updateTitle(currentSheet, activeCode);
+        const effectiveCode = getEffectiveCode();
+        renderNav(currentSheet, urlCode);
+        updateHeader(currentSheet, effectiveCode);
         if (cachedBuffer) {
-            renderBuffer(cachedBuffer, activeCode, currentSheet);
+            renderBuffer(cachedBuffer, effectiveCode, currentSheet);
         }
     }
 
     async function init() {
         const params = new URLSearchParams(location.search);
-        currentCode = (params.get('code') || '').trim();
+        urlCode = (params.get('code') || '').trim();
         currentSheet = (params.get('sheet') || SHEETS[0]).trim();
 
-        const filterCb = document.getElementById('filter-code');
-        const codeInput = document.getElementById('code-input');
-
-        codeInput.value = currentCode;
-        filterCb.checked = Boolean(currentCode);
-
-        filterCb.addEventListener('change', () => {
-            renderAll();
-        });
-
-        codeInput.addEventListener('change', () => {
-            currentCode = codeInput.value.trim();
-            const url = new URL(location.href);
-            if (currentCode) {
-                url.searchParams.set('code', currentCode);
-                filterCb.checked = true;
-            } else {
-                url.searchParams.delete('code');
-            }
-            history.replaceState(null, '', url.toString());
+        document.getElementById('all-btn').addEventListener('click', () => {
+            showAll = !showAll;
             renderAll();
         });
 
