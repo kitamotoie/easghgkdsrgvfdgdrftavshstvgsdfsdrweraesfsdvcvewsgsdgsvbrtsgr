@@ -25,16 +25,20 @@
             border-color: #222;
             font-weight: bold;
         }
-        .filter-label {
+        .filter-box {
             display: inline-flex;
             align-items: center;
-            gap: 4px;
+            gap: 6px;
             padding: 3px 8px;
             border: 1px solid #ccc;
             border-radius: 4px;
             background: #fafafa;
-            cursor: pointer;
-            user-select: none;
+        }
+        .filter-box input[type="text"] {
+            width: 84px;
+            padding: 2px 6px;
+            font-family: inherit;
+            font-size: 13px;
         }
     </style>
 </head>
@@ -43,10 +47,13 @@
     <div class="bar" id="sheet-nav"></div>
     <div class="bar">
         <input type="file" id="xlsx-file" accept=".xlsx,.xls">
-        <label class="filter-label">
-            <input type="checkbox" id="filter-code">
-            コード絞り込み
-        </label>
+        <div class="filter-box">
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="filter-code">
+                コード絞込
+            </label>
+            <input type="text" id="code-input" placeholder="例: 7203">
+        </div>
         <span id="status"></span>
     </div>
     <div id="result"></div>
@@ -80,13 +87,11 @@
         return 5;
     }
 
-    function isCodeFilterEnabled() {
+    function getActiveFilterCode() {
         const cb = document.getElementById('filter-code');
-        return Boolean(cb && cb.checked && currentCode);
-    }
-
-    function getEffectiveCode() {
-        return isCodeFilterEnabled() ? currentCode : '';
+        const input = document.getElementById('code-input');
+        const code = (input ? input.value : currentCode).trim();
+        return (cb && cb.checked) ? code : '';
     }
 
     function openDb() {
@@ -210,21 +215,16 @@
                 const url = new URL(location.href);
                 url.searchParams.set('sheet', currentSheet);
                 history.replaceState(null, '', url.toString());
-                renderNav(currentSheet, currentCode);
-                updateTitle(currentSheet, getEffectiveCode());
-                if (cachedBuffer) {
-                    renderBuffer(cachedBuffer, getEffectiveCode(), currentSheet);
-                }
+                renderAll();
             });
         });
     }
 
-    function updateTitle(sheetName, effectiveCode) {
+    function updateTitle(sheetName, activeCode) {
         const colIdx = getCodeColIndex(sheetName);
         const colLetter = XLSX.utils.encode_col(colIdx);
-        const codeLabel = effectiveCode || (currentCode ? `全件（${currentCode} 解除中）` : '全件');
         document.getElementById('title').textContent =
-            `${sheetName}（コード: ${codeLabel} / 列: ${colLetter}）`;
+            `${sheetName}（コード: ${activeCode || '全件'} / 列: ${colLetter}）`;
     }
 
     function renderBuffer(buf, targetCode, sheetName) {
@@ -264,24 +264,44 @@
         resultEl.innerHTML = html;
     }
 
+    function renderAll() {
+        const activeCode = getActiveFilterCode();
+        renderNav(currentSheet, currentCode);
+        updateTitle(currentSheet, activeCode);
+        if (cachedBuffer) {
+            renderBuffer(cachedBuffer, activeCode, currentSheet);
+        }
+    }
+
     async function init() {
         const params = new URLSearchParams(location.search);
         currentCode = (params.get('code') || '').trim();
         currentSheet = (params.get('sheet') || SHEETS[0]).trim();
 
         const filterCb = document.getElementById('filter-code');
-        filterCb.checked = Boolean(currentCode);
-        filterCb.disabled = !currentCode;
+        const codeInput = document.getElementById('code-input');
 
-        renderNav(currentSheet, currentCode);
-        updateTitle(currentSheet, getEffectiveCode());
+        codeInput.value = currentCode;
+        filterCb.checked = Boolean(currentCode);
 
         filterCb.addEventListener('change', () => {
-            updateTitle(currentSheet, getEffectiveCode());
-            if (cachedBuffer) {
-                renderBuffer(cachedBuffer, getEffectiveCode(), currentSheet);
-            }
+            renderAll();
         });
+
+        codeInput.addEventListener('change', () => {
+            currentCode = codeInput.value.trim();
+            const url = new URL(location.href);
+            if (currentCode) {
+                url.searchParams.set('code', currentCode);
+                filterCb.checked = true;
+            } else {
+                url.searchParams.delete('code');
+            }
+            history.replaceState(null, '', url.toString());
+            renderAll();
+        });
+
+        renderAll();
 
         const input = document.getElementById('xlsx-file');
         const statusEl = document.getElementById('status');
@@ -296,8 +316,7 @@
                 cachedBuffer = buf;
                 statusEl.textContent = `保存済: ${file.name}`;
                 currentSheet = (new URLSearchParams(location.search).get('sheet') || currentSheet).trim();
-                updateTitle(currentSheet, getEffectiveCode());
-                renderBuffer(buf, getEffectiveCode(), currentSheet);
+                renderAll();
             } catch (err) {
                 resultEl.textContent = 'エラー: ' + err.message;
             }
@@ -307,7 +326,7 @@
             const remoteBuf = await loadRemoteBuffer();
             cachedBuffer = remoteBuf;
             statusEl.textContent = '自動読込済: ★過去全履歴.xlsx';
-            renderBuffer(remoteBuf, getEffectiveCode(), currentSheet);
+            renderAll();
             return;
         } catch (remoteErr) {
             console.warn('自動取得に失敗したため保存済データへフォールバック:', remoteErr);
@@ -323,7 +342,7 @@
             const buf = await saved.arrayBuffer();
             cachedBuffer = buf;
             statusEl.textContent = `読込済: ${saved.name || '保存ファイル'}`;
-            renderBuffer(buf, getEffectiveCode(), currentSheet);
+            renderAll();
         } catch (err) {
             resultEl.textContent = 'エラー: ' + err.message;
         }
